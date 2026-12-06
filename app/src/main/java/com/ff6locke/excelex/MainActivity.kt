@@ -412,22 +412,40 @@ class MainActivity : AppCompatActivity() {
 
     private fun writeFile(uri: Uri) {
         try {
-            XSSFWorkbook().use { workbook ->
-                val outputSheet = workbook.createSheet("Sheet1")
-                rows.forEachIndexed { rowIndex, values ->
-                    val outputRow = outputSheet.createRow(rowIndex)
-                    values.forEachIndexed { columnIndex, value ->
-                        outputRow.createCell(columnIndex).setCellValue(value)
+            // Build the complete XLSX before opening the destination. This avoids
+            // leaving an empty document if workbook generation fails.
+            val bytes = java.io.ByteArrayOutputStream().use { buffer ->
+                XSSFWorkbook().use { workbook ->
+                    val outputSheet = workbook.createSheet("Sheet1")
+                    rows.forEachIndexed { rowIndex, values ->
+                        val outputRow = outputSheet.createRow(rowIndex)
+                        values.forEachIndexed { columnIndex, value ->
+                            outputRow.createCell(columnIndex).setCellValue(value)
+                        }
                     }
+                    workbook.write(buffer)
                 }
-                contentResolver.openOutputStream(uri).use { output ->
-                    requireNotNull(output)
-                    workbook.write(output)
-                }
+                buffer.toByteArray()
             }
-            Toast.makeText(this, "Workbook saved", Toast.LENGTH_SHORT).show()
+            check(bytes.isNotEmpty()) { "The workbook is empty" }
+
+            val output = contentResolver.openOutputStream(uri, "wt")
+                ?: error("Android could not open the selected save location")
+            output.use {
+                it.write(bytes)
+                it.flush()
+            }
+
+            val savedName = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+            } ?: fileName
+
+            status.text = "Saved: " + savedName + " • " + bytes.size + " bytes"
+            Toast.makeText(this, "Saved " + savedName, Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "Save failed: " + e.message, Toast.LENGTH_LONG).show()
+            status.text = "Save failed: " + (e.message ?: e.javaClass.simpleName)
+            Toast.makeText(this, "Save failed: " + (e.message ?: e.javaClass.simpleName), Toast.LENGTH_LONG).show()
         }
     }
 }
